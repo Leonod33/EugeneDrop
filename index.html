@@ -1,251 +1,392 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <title>Eugene Drop – Meme Pachinko Prototype</title>
-  <style>
-    body {
-      margin: 0;
-      background: #050b1a;
-      font-family: system-ui, sans-serif;
-      color: #fff;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: flex-start;
-    }
-    #game-container {
-      margin-top: 20px;
-      border: 3px solid #4af3ff;
-      box-shadow: 0 0 20px #4af3ff55;
-    }
-    #hud {
-      margin-top: 10px;
-      text-align: center;
-    }
-    #hud span {
-      margin: 0 15px;
-      font-weight: bold;
-    }
-    #hud small {
-      display: block;
-      opacity: 0.7;
-      margin-top: 4px;
-    }
-  </style>
+<meta charset="UTF-8">
+<title>Eugene Drop – Meme Pachinko Prototype</title>
+<style>
+  body {
+    margin: 0;
+    background: #050b1a;
+    font-family: system-ui, sans-serif;
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+  }
+  #title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 10px;
+  }
+  #title img {
+    width: 64px;
+    height: 64px;
+    image-rendering: crisp-edges;
+  }
+  #title h1 {
+    font-size: 42px;
+    margin: 0;
+    font-weight: 900;
+  }
+  #game-container {
+    margin-top: 20px;
+    border: 6px solid #4af3ff;
+    box-shadow: 0 0 30px #4af3ff88;
+  }
+  #hud {
+    margin-top: 16px;
+    text-align: center;
+    font-size: 24px;
+  }
+  #hud small {
+    display: block;
+    opacity: 0.65;
+    margin-top: 5px;
+    font-size: 18px;
+  }
+  #message {
+    margin-top: 8px;
+    font-size: 20px;
+    opacity: 0.85;
+  }
+</style>
 </head>
 <body>
-  <h1>Eugene Drop 🐬</h1>
-  <div id="game-container">
-    <canvas id="game" width="400" height="600"></canvas>
-  </div>
-  <div id="hud">
-    <span>Score: <span id="score">0</span></span>
-    <span>Best: <span id="best">0</span></span>
-    <small>Move with ⬅️ ➡️, drop with SPACE or click</small>
-  </div>
 
-  <script>
-    const canvas = document.getElementById("game");
-    const ctx = canvas.getContext("2d");
+<div id="title">
+  <img src="assets/eugene.png">
+  <h1>Eugene Drop</h1>
+</div>
 
-    const scoreEl = document.getElementById("score");
-    const bestEl = document.getElementById("best");
+<div id="game-container">
+  <canvas id="game" width="800" height="1200"></canvas>
+</div>
 
-    const W = canvas.width;
-    const H = canvas.height;
+<div id="hud">
+  <span>Score: <span id="score">0</span></span>
+  <span>Best: <span id="best">0</span></span>
+  <span>Drops: <span id="drops">0</span>/<span id="maxDrops">5</span></span>
+  <small>Move with⬅️ ➡️, drop with SPACE / click</small>
+  <div id="message"></div>
+</div>
 
-    // Game state
-    let score = 0;
-    let bestScore = 0;
+<script>
+/* ---------- CANVAS & HUD ---------- */
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
 
-    const gravity = 0.25;
-    const eugeneRadius = 14;
+const scoreEl = document.getElementById("score");
+const bestEl = document.getElementById("best");
+const dropsEl = document.getElementById("drops");
+const maxDropsEl = document.getElementById("maxDrops");
+const msgEl = document.getElementById("message");
 
-    let eugene = {
-      x: W / 2,
-      y: 60,
-      vy: 0,
-      isFalling: false
-    };
+/* ---------- SCALED GAME VALUES ---------- */
+const W = canvas.width;   // 800
+const H = canvas.height;  // 1200
 
-    const paddleY = 80; // horizontal line where Eugene sits before dropping
+const gravity = 0.5;          // doubled
+const eugeneRadius = 28;      // doubled from 14
+const paddleY = 160;          // doubled from 80
+const pegRadius = 12;         // doubled from 6
+const rowSpacing = 140;       // doubled
+const startY = 300;           // doubled
+const slotHeight = 160;       // doubled from 80
 
-    // Create slots at the bottom
-    const slotCount = 6;
-    const slotWidth = W / slotCount;
-    const slots = [];
-    const slotMultipliers = [10, 20, 30, 50, 30, 20]; // tweak as you like
+/* ---------- STATE ---------- */
+let score = 0;
+let bestScore = 0;
 
-    for (let i = 0; i < slotCount; i++) {
-      slots.push({
-        x: i * slotWidth,
-        y: H - 80,
-        width: slotWidth,
-        height: 80,
-        value: slotMultipliers[i]
-      });
-    }
+let dropCount = 0;
+const maxDrops = 5;
+let gameOver = false;
+let isSettling = false;
 
-    // Simple keyboard input
-    const keys = {
-      left: false,
-      right: false
-    };
+maxDropsEl.textContent = maxDrops.toString();
 
-    window.addEventListener("keydown", (e) => {
-      if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = true;
-      if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = true;
-      if (e.code === "Space") {
-        dropEugene();
-      }
-    });
+/* ---------- Eugene Object ---------- */
+let eugene = {
+  x: W / 2,
+  y: paddleY,
+  vx: 0,
+  vy: 0,
+  isFalling: false
+};
 
-    window.addEventListener("keyup", (e) => {
-      if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = false;
-      if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = false;
-    });
+/* ---------- LOAD PNG FACE ---------- */
+const eugeneImg = new Image();
+eugeneImg.src = "assets/eugene.png";
 
-    // Mouse click to drop
-    canvas.addEventListener("click", () => {
-      dropEugene();
-    });
+/* ---------- Slots (scaled) ---------- */
+const slotCount = 6;
+const slotWidth = W / slotCount;
+const slots = [];
+const slotValues = [20,40,60,100,60,40]; // doubled values too!
 
-    function dropEugene() {
-      if (!eugene.isFalling) {
-        eugene.isFalling = true;
-        eugene.vy = 0;
-      }
-    }
+for (let i = 0; i < slotCount; i++) {
+  slots.push({
+    x: i * slotWidth,
+    y: H - slotHeight,
+    width: slotWidth,
+    height: slotHeight,
+    value: slotValues[i]
+  });
+}
 
-    function resetEugene() {
+/* ---------- PEGS (scaled) ---------- */
+const pegs = [];
+const pegRows = 5;
+const pegsPerRow = 7;
+const colSpacing = W / (pegsPerRow + 1);
+
+for (let row = 0; row < pegRows; row++) {
+  const y = startY + row * rowSpacing;
+  const offset = (row % 2 === 0) ? 0.5 : 1.0;
+  for (let col = 0; col < pegsPerRow; col++) {
+    const x = (col + offset) * colSpacing;
+    pegs.push({ x, y, r: pegRadius });
+  }
+}
+
+/* ---------- INPUT ---------- */
+const keys = { left: false, right: false };
+
+window.addEventListener("keydown", (e) => {
+  if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = true;
+  if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = true;
+  if (e.code === "Space") dropEugene();
+  if (e.code === "KeyR") restartGame();
+});
+
+window.addEventListener("keyup", (e) => {
+  if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = false;
+  if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = false;
+});
+
+canvas.addEventListener("click", dropEugene);
+
+/* ---------- DROP LOGIC ---------- */
+function dropEugene() {
+  if (!eugene.isFalling && !isSettling && !gameOver) {
+    eugene.isFalling = true;
+    eugene.vx = 0;
+    eugene.vy = 0;
+    msgEl.textContent = "";
+  }
+}
+
+function resetEugene() {
+  eugene.x = Math.max(eugeneRadius, Math.min(W - eugeneRadius, eugene.x));
+  eugene.y = paddleY;
+  eugene.vx = 0;
+  eugene.vy = 0;
+  eugene.isFalling = false;
+  isSettling = false;
+
+  if (dropCount >= maxDrops) {
+    gameOver = true;
+    msgEl.textContent = "Game Over – Press R to restart";
+  }
+}
+
+function restartGame() {
+  score = 0;
+  dropCount = 0;
+  gameOver = false;
+  isSettling = false;
+
+  eugene.x = W / 2;
+  eugene.y = paddleY;
+
+  scoreEl.textContent = "0";
+  dropsEl.textContent = "0";
+  msgEl.textContent = "";
+}
+
+/* ---------- GAME UPDATE ---------- */
+function update() {
+  if (isSettling) return;
+
+  const moveSpeed = 8; // doubled
+
+  if (!eugene.isFalling) {
+    if (!gameOver) {
+      if (keys.left) eugene.x -= moveSpeed;
+      if (keys.right) eugene.x += moveSpeed;
       eugene.x = Math.max(eugeneRadius, Math.min(W - eugeneRadius, eugene.x));
-      eugene.y = paddleY;
+    }
+    eugene.y = paddleY;
+  }
+  else {
+    eugene.vy += gravity;
+    eugene.y += eugene.vy;
+    eugene.x += eugene.vx;
+
+    // Walls
+    const wallInset = 16;
+    if (eugene.x - eugeneRadius < wallInset) {
+      eugene.x = wallInset + eugeneRadius;
+      eugene.vx = Math.abs(eugene.vx) * 0.8;
+    }
+    else if (eugene.x + eugeneRadius > W - wallInset) {
+      eugene.x = W - wallInset - eugeneRadius;
+      eugene.vx = -Math.abs(eugene.vx) * 0.8;
+    }
+
+    handlePegCollisions();
+
+    // Slot landing
+    if (eugene.y + eugeneRadius >= H - slotHeight) {
+      const slotIndex = Math.floor(eugene.x / slotWidth);
+      const idx = Math.max(0, Math.min(slotCount - 1, slotIndex));
+      const slot = slots[idx];
+
+      score += slot.value;
+      bestScore = Math.max(bestScore, score);
+
+      scoreEl.textContent = score;
+      bestEl.textContent = bestScore;
+
+      dropCount++;
+      dropsEl.textContent = dropCount;
+
+      eugene.y = H - slotHeight - eugeneRadius;
       eugene.vy = 0;
+      eugene.vx = 0;
+
+      isSettling = true;
       eugene.isFalling = false;
+
+      setTimeout(resetEugene, 600);
     }
+  }
+}
 
-    function update() {
-      // Move Eugene left/right before dropping
-      const moveSpeed = 4;
-      if (!eugene.isFalling) {
-        if (keys.left) eugene.x -= moveSpeed;
-        if (keys.right) eugene.x += moveSpeed;
-        eugene.x = Math.max(eugeneRadius, Math.min(W - eugeneRadius, eugene.x));
-        eugene.y = paddleY;
-      } else {
-        // Apply gravity while falling
-        eugene.vy += gravity;
-        eugene.y += eugene.vy;
+/* ---------- PEG COLLISIONS ---------- */
+function handlePegCollisions() {
+  const b = 0.9;
 
-        // Check collision with slots area
-        if (eugene.y + eugeneRadius >= H - 80) {
-          // Find which slot we're in
-          const slotIndex = Math.floor(eugene.x / slotWidth);
-          const slot = slots[Math.max(0, Math.min(slotCount - 1, slotIndex))];
-          const value = slot.value;
+  for (const peg of pegs) {
+    const dx = eugene.x - peg.x;
+    const dy = eugene.y - peg.y;
+    const distSq = dx*dx + dy*dy;
+    const minDist = eugeneRadius + peg.r;
 
-          score += value;
-          if (score > bestScore) bestScore = score;
-          scoreEl.textContent = score;
-          bestEl.textContent = bestScore;
+    if (distSq < minDist * minDist) {
+      const dist = Math.sqrt(distSq) || 0.0001;
+      const nx = dx / dist;
+      const ny = dy / dist;
 
-          // Little bounce
-          eugene.y = H - 80 - eugeneRadius;
-          eugene.vy = 0;
+      const overlap = minDist - dist;
+      eugene.x += nx * overlap;
+      eugene.y += ny * overlap;
 
-          // Reset after a short delay
-          setTimeout(() => {
-            resetEugene();
-          }, 400);
-        }
-      }
+      const dot = eugene.vx * nx + eugene.vy * ny;
+      eugene.vx -= 2 * dot * nx;
+      eugene.vy -= 2 * dot * ny;
+
+      eugene.vx = eugene.vx * b + (Math.random() - 0.5) * 0.3;
+      eugene.vy = eugene.vy * b;
     }
+  }
+}
 
-    function drawBackground() {
-      // Gradient ocean-style background
-      const grd = ctx.createLinearGradient(0, 0, 0, H);
-      grd.addColorStop(0, "#021b3b");
-      grd.addColorStop(1, "#013a4a");
-      ctx.fillStyle = grd;
-      ctx.fillRect(0, 0, W, H);
+/* ---------- DRAWING ---------- */
+function drawBackground() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#021b3b");
+  g.addColorStop(1, "#013a4a");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
 
-      // Side walls
-      ctx.fillStyle = "#4af3ff";
-      ctx.fillRect(0, 0, 6, H - 80);
-      ctx.fillRect(W - 6, 0, 6, H - 80);
-    }
+  ctx.fillStyle = "#4af3ff";
+  ctx.fillRect(0, 0, 12, H - slotHeight);
+  ctx.fillRect(W-12, 0, 12, H - slotHeight);
+}
 
-    function drawSlots() {
-      ctx.font = "14px system-ui";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
+function drawSlots() {
+  ctx.font = "28px system-ui";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
 
-      slots.forEach((slot, i) => {
-        ctx.fillStyle = "#0c2444";
-        ctx.fillRect(slot.x + 2, slot.y, slot.width - 4, slot.height);
+  for (const slot of slots) {
+    ctx.fillStyle = "#0c2444";
+    ctx.fillRect(slot.x + 4, slot.y, slot.width - 8, slot.height);
 
-        ctx.strokeStyle = "#4af3ff";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(slot.x + 2, slot.y, slot.width - 4, slot.height);
+    ctx.strokeStyle = "#4af3ff";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(slot.x + 4, slot.y, slot.width - 8, slot.height);
 
-        ctx.fillStyle = "#4af3ff";
-        ctx.fillText(
-          `${slot.value} pts`,
-          slot.x + slot.width / 2,
-          slot.y + slot.height / 2
-        );
-      });
-    }
+    ctx.fillStyle = "#4af3ff";
+    ctx.fillText(`${slot.value} pts`,
+      slot.x + slot.width/2,
+      slot.y + slot.height/2);
+  }
+}
 
-    function drawPaddleLine() {
-      ctx.strokeStyle = "#4af3ff88";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([6, 6]);
-      ctx.beginPath();
-      ctx.moveTo(0, paddleY + eugeneRadius + 12);
-      ctx.lineTo(W, paddleY + eugeneRadius + 12);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+function drawPegs() {
+  for (const peg of pegs) {
+    ctx.beginPath();
+    ctx.arc(peg.x, peg.y, peg.r, 0, Math.PI*2);
+    ctx.fillStyle = "#0efcff";
+    ctx.fill();
+    ctx.strokeStyle = "#012b3d";
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+}
 
-    function drawEugene() {
-      // Eugene circle
-      ctx.beginPath();
-      ctx.arc(eugene.x, eugene.y, eugeneRadius, 0, Math.PI * 2);
-      ctx.fillStyle = "#ffffff";
-      ctx.fill();
-      ctx.strokeStyle = "#4af3ff";
-      ctx.lineWidth = 3;
-      ctx.stroke();
+function drawPaddleLine() {
+  ctx.strokeStyle = "#4af3ff66";
+  ctx.lineWidth = 4;
+  ctx.setLineDash([12,12]);
+  ctx.beginPath();
+  ctx.moveTo(0, paddleY + eugeneRadius + 20);
+  ctx.lineTo(W, paddleY + eugeneRadius + 20);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
 
-      // Simple dolphin face hint (eye and smile)
-      ctx.fillStyle = "#000";
-      ctx.beginPath();
-      ctx.arc(eugene.x + 4, eugene.y - 3, 2, 0, Math.PI * 2);
-      ctx.fill();
+function drawEugene() {
+  const imgReady =
+    eugeneImg.complete &&
+    eugeneImg.naturalWidth > 0 &&
+    eugeneImg.naturalHeight > 0;
 
-      ctx.strokeStyle = "#000";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(eugene.x + 4, eugene.y + 4, 5, 0, Math.PI / 2);
-      ctx.stroke();
-    }
+  if (imgReady) {
+    const size = eugeneRadius * 2;
+    ctx.drawImage(
+      eugeneImg,
+      eugene.x - size/2,
+      eugene.y - size/2,
+      size, size
+    );
+  } else {
+    // fallback white circle
+    ctx.beginPath();
+    ctx.arc(eugene.x, eugene.y, eugeneRadius, 0, Math.PI*2);
+    ctx.fillStyle = "white";
+    ctx.fill();
+  }
+}
 
-    function loop() {
-      update();
+function loop() {
+  update();
+  ctx.clearRect(0,0,W,H);
 
-      ctx.clearRect(0, 0, W, H);
-      drawBackground();
-      drawSlots();
-      drawPaddleLine();
-      drawEugene();
+  drawBackground();
+  drawSlots();
+  drawPegs();
+  drawPaddleLine();
+  drawEugene();
 
-      requestAnimationFrame(loop);
-    }
+  requestAnimationFrame(loop);
+}
 
-    resetEugene();
-    loop();
-  </script>
+restartGame();
+loop();
+</script>
 </body>
 </html>
